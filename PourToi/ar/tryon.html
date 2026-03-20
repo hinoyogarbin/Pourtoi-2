@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+  <title>Try On — PourToi</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="../assets/css/style.css"/>
+
+  <!-- Three.js r134 -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.134.0/build/three.min.js"></script>
+  <!-- GLTFLoader -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.134.0/examples/js/loaders/GLTFLoader.js"></script>
+  <!-- MindAR Face (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-face.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-face-three.prod.js"></script>
+
+  <style>
+    :root {
+      --panel-bg: rgba(26,22,18,.88);
+      --panel-border: rgba(250,247,242,.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #111; font-family: var(--font-body); overflow: hidden; height: 100vh; }
+
+    /* ── AR Container (full viewport) ── */
+    #arContainer {
+      position: fixed; inset: 0; z-index: 1;
+    }
+    #arContainer canvas { width: 100% !important; height: 100% !important; }
+
+    /* ── Loading overlay ── */
+    #arLoading {
+      position: fixed; inset: 0; z-index: 50;
+      background: rgba(26,22,18,.92);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px;
+      color: #faf7f2;
+    }
+    #arLoading .logo-mark {
+      width: 60px; height: 60px; border-radius: 16px;
+      background: linear-gradient(135deg,#c8956c,#a8724a);
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--font-display); font-size: 22px; color: #fff;
+      letter-spacing: 1px;
+    }
+    #arLoading h2 {
+      font-family: var(--font-display); font-size: 26px; font-weight: 300;
+      letter-spacing: 2px;
+    }
+    #arLoading p { font-size: 13px; color: rgba(250,247,242,.5); }
+    .loading-dots span {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent,#c8956c); margin: 0 3px;
+      animation: bounce .9s infinite;
+    }
+    .loading-dots span:nth-child(2) { animation-delay: .15s; }
+    .loading-dots span:nth-child(3) { animation-delay: .30s; }
+    @keyframes bounce { 0%,80%,100%{transform:scale(0.6);opacity:.4} 40%{transform:scale(1);opacity:1} }
+
+    /* ── Topbar ── */
+    #arTopbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px;
+      background: linear-gradient(to bottom, rgba(26,22,18,.8) 0%, transparent 100%);
+    }
+    #arTopbar .back-btn {
+      display: flex; align-items: center; gap: 8px;
+      color: #faf7f2; text-decoration: none; font-size: 13.5px;
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 20px; padding: 7px 14px;
+      transition: background .2s;
+    }
+    #arTopbar .back-btn:hover { background: rgba(200,149,108,.25); }
+    #arTopbar .back-btn svg { width: 15px; height: 15px; }
+    #arStatus {
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 20px; padding: 6px 14px;
+      font-size: 12px; color: rgba(250,247,242,.75);
+    }
+
+    /* ── Screenshot preview ── */
+    #screenshotPreview {
+      position: fixed; top: 70px; right: 12px; z-index: 200;
+      width: 80px; border-radius: 10px;
+      border: 2px solid var(--accent,#c8956c);
+      box-shadow: 0 4px 16px rgba(0,0,0,.5);
+      display: none; cursor: pointer;
+    }
+
+    /* ── Right controls panel ── */
+    #arControls {
+      position: fixed; right: 12px; top: 50%; z-index: 100;
+      transform: translateY(-50%);
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 16px; padding: 16px 14px;
+      display: flex; flex-direction: column; gap: 16px;
+      width: 54px; align-items: center;
+      backdrop-filter: blur(8px);
+    }
+    .ctrl-btn {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: rgba(255,255,255,.08); border: 1px solid var(--panel-border);
+      color: rgba(250,247,242,.8); display: flex; align-items: center;
+      justify-content: center; cursor: pointer; transition: background .2s;
+    }
+    .ctrl-btn:hover { background: rgba(200,149,108,.3); color: #faf7f2; }
+    .ctrl-btn svg { width: 18px; height: 18px; }
+    .ctrl-divider { width: 28px; height: 1px; background: var(--panel-border); }
+
+    /* ── Transform panel (bottom) ── */
+    #transformPanel {
+      position: fixed; bottom: 140px; left: 50%; z-index: 100;
+      transform: translateX(-50%);
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 16px; padding: 14px 18px;
+      backdrop-filter: blur(8px);
+      display: flex; flex-direction: column; gap: 10px;
+      width: min(340px, 90vw);
+    }
+    .slider-row {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 11.5px; color: rgba(250,247,242,.6);
+    }
+    .slider-row label { width: 56px; flex-shrink: 0; }
+    .slider-row input[type="range"] {
+      flex: 1; height: 4px; accent-color: #c8956c; cursor: pointer;
+    }
+    #transformPanel.hidden { display: none; }
+
+    /* ── Bottom action bar ── */
+    #arCapture {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 100;
+      padding: 16px 20px 28px;
+      background: linear-gradient(to top, rgba(26,22,18,.9) 0%, transparent 100%);
+      display: flex; align-items: center; justify-content: center; gap: 14px;
+    }
+    .ar-btn {
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 14px; padding: 12px 18px;
+      color: rgba(250,247,242,.85); cursor: pointer;
+      font-size: 11px; letter-spacing: .3px;
+      transition: background .2s, transform .15s;
+      backdrop-filter: blur(8px); font-family: var(--font-body);
+    }
+    .ar-btn:hover { background: rgba(200,149,108,.3); color: #faf7f2; transform: translateY(-2px); }
+    .ar-btn svg { width: 22px; height: 22px; }
+    .ar-btn--primary {
+      background: linear-gradient(135deg, #c8956c, #a8724a);
+      border-color: #a8724a; color: #fff;
+      box-shadow: 0 4px 16px rgba(200,149,108,.4);
+    }
+    .ar-btn--primary:hover { background: linear-gradient(135deg,#d4a07a,#b87e58); }
+
+    /* ── Product switcher ── */
+    #switcherPanel {
+      position: fixed; bottom: 110px; left: 0; right: 0; z-index: 100;
+      padding: 0 16px;
+      overflow-x: auto; display: flex; gap: 10px;
+      scrollbar-width: none;
+    }
+    #switcherPanel::-webkit-scrollbar { display: none; }
+    #productSwitcher { display: flex; gap: 10px; padding: 4px 0; }
+    .switcher-item {
+      flex-shrink: 0; width: 60px; cursor: pointer;
+      border-radius: 12px; overflow: hidden;
+      border: 2px solid transparent;
+      transition: border-color .2s, transform .15s;
+    }
+    .switcher-item.active { border-color: #c8956c; transform: scale(1.06); }
+    .switcher-item img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+    .switcher-item span {
+      display: block; font-size: 9px; text-align: center;
+      background: rgba(26,22,18,.8); color: rgba(250,247,242,.8);
+      padding: 3px 4px;
+    }
+    #currentItemName {
+      position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+      z-index: 100; font-family: var(--font-display); font-size: 17px;
+      font-weight: 300; color: #faf7f2; letter-spacing: 1px;
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 20px; padding: 6px 16px;
+      pointer-events: none;
+    }
+
+    /* ── Fallback (no AR support) ── */
+    #arFallback {
+      position: fixed; inset: 0; z-index: 200;
+      background: var(--cream,#faf7f2);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 32px; text-align: center; gap: 14px;
+    }
+    #arFallback .icon { font-size: 56px; }
+    #arFallback h2 { font-family: var(--font-display); font-size: 26px; }
+    #arFallback p { font-size: 13.5px; color: var(--ink-muted,#8a807a); max-width: 340px; }
+    #arFallback .fallback-error { font-size: 12px; color: #c0392b; margin-top: 4px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- Loading -->
+  <div id="arLoading">
+    <div class="logo-mark">PT</div>
+    <h2>PourToi Try-On</h2>
+    <p>Starting camera & AR engine…</p>
+    <div class="loading-dots">
+      <span></span><span></span><span></span>
+    </div>
+  </div>
+
+  <!-- AR viewport -->
+  <div id="arContainer"></div>
+
+  <!-- Topbar -->
+  <div id="arTopbar">
+    <a href="../dashboard/index.php" class="back-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
+      Back
+    </a>
+    <div id="arStatus">Initialising…</div>
+  </div>
+
+  <!-- Current item label -->
+  <div id="currentItemName">Select an item</div>
+
+  <!-- Screenshot thumbnail -->
+  <img id="screenshotPreview" alt="Screenshot preview"
+       onclick="document.getElementById('screenshotPreview').style.display='none'"/>
+
+  <!-- Right panel: quick actions -->
+  <div id="arControls" class="hidden">
+    <!-- Toggle transform sliders -->
+    <button class="ctrl-btn" title="Adjust fit" onclick="toggleTransformPanel()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 0-14.14 0M4.93 19.07a10 10 0 0 0 14.14 0"/>
+      </svg>
+    </button>
+    <div class="ctrl-divider"></div>
+    <!-- Toggle switcher -->
+    <button class="ctrl-btn" title="Switch outfit" onclick="toggleSwitcher()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M4 6h16M4 12h16M4 18h10"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Transform sliders -->
+  <div id="transformPanel" class="hidden">
+    <div class="slider-row">
+      <label>Scale</label>
+      <input type="range" id="scaleSlider" min="0.3" max="3.0" step="0.05" value="1.0"/>
+    </div>
+    <div class="slider-row">
+      <label>Rotate</label>
+      <input type="range" id="rotateSlider" min="-180" max="180" step="1" value="0"/>
+    </div>
+    <div class="slider-row">
+      <label>Pos X</label>
+      <input type="range" id="posXSlider" min="-50" max="50" step="1" value="0"/>
+    </div>
+    <div class="slider-row">
+      <label>Pos Y</label>
+      <input type="range" id="posYSlider" min="-80" max="20" step="1" value="-30"/>
+    </div>
+  </div>
+
+  <!-- Product switcher strip -->
+  <div id="switcherPanel" class="hidden">
+    <div id="productSwitcher"></div>
+  </div>
+
+  <!-- Bottom action bar -->
+  <div id="arCapture" class="hidden">
+    <button class="ar-btn" id="btnStop" title="Stop AR">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="4" y="4" width="16" height="16" rx="2"/>
+      </svg>
+      Stop
+    </button>
+    <button class="ar-btn ar-btn--primary" id="btnScreenshot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+        <circle cx="12" cy="13" r="4"/>
+      </svg>
+      Capture
+    </button>
+    <button class="ar-btn" id="btnSave">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+        <polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>
+      </svg>
+      Save
+    </button>
+    <button class="ar-btn" id="btnRestart" title="Restart">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+      </svg>
+      Restart
+    </button>
+  </div>
+
+  <!-- Fallback for unsupported browsers -->
+  <div id="arFallback" class="hidden">
+    <div class="icon">📷</div>
+    <h2>Camera Access Required</h2>
+    <p>PourToi AR requires camera permission. Please allow camera access and use a modern mobile browser (Chrome/Safari).</p>
+    <div class="fallback-error"></div>
+    <a href="../dashboard/index.php" class="btn btn--primary" style="margin-top:16px;width:auto;padding:12px 28px;">
+      Back to Catalog
+    </a>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    // Panel toggles (before ar.js loads)
+    function toggleTransformPanel() {
+      document.getElementById('transformPanel').classList.toggle('hidden');
+    }
+    function toggleSwitcher() {
+      document.getElementById('switcherPanel').classList.toggle('hidden');
+    }
+  </script>
+  <script src="../assets/js/ar.js"></script>
+</body>
+</html>
